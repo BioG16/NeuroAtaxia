@@ -1,0 +1,193 @@
+model mntb_unified_v4_neuron:
+    state:
+        V_m mV = V_m_init
+        V_m_old mV = V_m_init
+        refr_t ms = 0.0 ms
+
+        Act_m real     = alpha_m_init / ( alpha_m_init + beta_m_init )
+        Inact_h real   = alpha_h_init / ( alpha_h_init + beta_h_init )
+        Act_l real     = alpha_l_init / ( alpha_l_init + beta_l_init )
+        Inact_r real   = alpha_r_init / ( alpha_r_init + beta_r_init )
+        Act_n31 real   = alpha_n_init / ( alpha_n_init + beta_n_init )
+        Inact_p31 real = alpha_p_init / ( alpha_p_init + beta_p_init )
+        Act_n33 real   = alpha_n_init / ( alpha_n_init + beta_n_init )
+        Inact_p33 real = alpha_p_init / ( alpha_p_init + beta_p_init )
+        Act_k22 real   = 1.0 / ( 1.0 + exp( (V_half_ac_k22 - V_m_init) / k_ac_k22 ) )
+        Inact_h22 real = 1.0 / ( 1.0 + exp( (V_m_init - V_half_in_k22) / k_in_k22 ) )
+
+    equations:
+        kernel K_syn_inh = (e/tau_syn_inh) * t * exp(-t/tau_syn_inh)
+        kernel K_syn_exc = (e/tau_syn_exc) * t * exp(-t/tau_syn_exc)
+
+        inline I_syn_exc pA = convolve(K_syn_exc, exc_spikes) * pA
+        inline I_syn_inh pA = convolve(K_syn_inh, inh_spikes) * pA
+
+        # Fattori di scalatura termica Q10 (Ranjan et al., 2019)
+        inline q10_scale      real = Q10 ** ( (T_celsius - T_ref) / 10.0 )
+        inline q10_kv3_scale  real = Q10_kv3 ** ( (T_celsius - T_ref) / 10.0 )
+        inline q10_kv22_scale real = Q10 ** ( (T_celsius - T_ref_kv22) / 10.0 )
+
+        # Correnti ioniche (tutte invariate tranne I_Kv2_2 da Johnston et al., 2008)
+        recordable inline I_Na    pA = g_Na * Act_m**3 * Inact_h * ( E_Na - V_m )
+        recordable inline I_LT    pA = g_LT * Act_l * ( r_min + (1.0 - r_min) * Inact_r ) * ( E_K - V_m )
+        recordable inline I_Kv3_1 pA = g_Kv3_1 * Act_n31**3 * ( 0.8 + 0.2 * Inact_p31 ) * ( E_K - V_m )
+        recordable inline I_Kv3_3 pA = g_Kv3_3 * Act_n33**3 * ( 0.8 + 0.2 * Inact_p33 ) * ( E_K - V_m )
+        recordable inline I_Kv2_2 pA = g_Kv2_2 * Act_k22 * Inact_h22 * ( E_K - V_m )
+        recordable inline I_L     pA = g_L * ( E_L - V_m )
+
+        # Sodio: m (invariato)
+        inline alpha_m 1/ms = q10_scale * k_alpha_m * exp( eta_alpha_m * V_m )
+        inline beta_m  1/ms = q10_scale * k_beta_m  * exp( eta_beta_m  * V_m )
+        Act_m' = alpha_m * ( 1.0 - Act_m ) - beta_m * Act_m
+
+        # Sodio: h (invariato)
+        inline alpha_h 1/ms = q10_scale * k_alpha_h * exp( eta_alpha_h * V_m )
+        inline beta_h  1/ms = q10_scale * k_beta_h  * exp( eta_beta_h  * V_m )
+        Inact_h' = alpha_h * ( 1.0 - Inact_h ) - beta_h * Inact_h
+
+        # Potassio LT: l (invariato)
+        inline alpha_l 1/ms = q10_scale * k_alpha_l * exp( eta_alpha_l * V_m )
+        inline beta_l  1/ms = q10_scale * k_beta_l  * exp( eta_beta_l  * V_m )
+        Act_l' = alpha_l * ( 1.0 - Act_l ) - beta_l * Act_l
+
+        # Potassio LT: r (invariato)
+        inline alpha_r 1/ms = q10_scale * k_alpha_r * exp( eta_alpha_r * V_m )
+        inline beta_r  1/ms = q10_scale * k_beta_r  * exp( eta_beta_r  * V_m )
+        Inact_r' = alpha_r * ( 1.0 - Inact_r ) - beta_r * Inact_r
+
+        # Kv3.1: n e p (invariati nella cinetica base, scalati con Q10_kv3)
+        inline V_kv3 mV = V_m - V_shift_kv3
+        inline alpha_n31 1/ms = q10_kv3_scale * k_alpha_n * exp( eta_alpha_n * V_kv3 )
+        inline beta_n31  1/ms = q10_kv3_scale * k_beta_n  * exp( eta_beta_n  * V_kv3 )
+        Act_n31' = alpha_n31 * ( 1.0 - Act_n31 ) - beta_n31 * Act_n31
+
+        inline alpha_p31 1/ms = q10_kv3_scale * k_alpha_p * exp( eta_alpha_p * V_kv3 )
+        inline beta_p31  1/ms = q10_kv3_scale * k_beta_p  * exp( eta_beta_p  * V_kv3 )
+        Inact_p31' = alpha_p31 * ( 1.0 - Inact_p31 ) - beta_p31 * Inact_p31
+
+        # Kv3.3: simmetrica a Kv3.1 (scalata con Q10_kv3)
+        inline alpha_n33 1/ms = q10_kv3_scale * k_alpha_n * exp( eta_alpha_n * V_kv3 )
+        inline beta_n33  1/ms = q10_kv3_scale * k_beta_n  * exp( eta_beta_n  * V_kv3 )
+        Act_n33' = alpha_n33 * ( 1.0 - Act_n33 ) - beta_n33 * Act_n33
+
+        inline alpha_p33 1/ms = q10_kv3_scale * k_alpha_p * exp( eta_alpha_p * V_kv3 )
+        inline beta_p33  1/ms = q10_kv3_scale * k_beta_p  * exp( eta_beta_p  * V_kv3 )
+        Inact_p33' = alpha_p33 * ( 1.0 - Inact_p33 ) - beta_p33 * Inact_p33
+
+        # Kv2.2: formulazione sperimentale diretta da Johnston et al. (2008, Eq. 1-2 e Fig. 2)
+        inline k22_inf real = 1.0 / ( 1.0 + exp( (V_half_ac_k22 - V_m) / k_ac_k22 ) )
+        inline tau_k22 ms   = ( ( 1003.0 / ( 0.0301 * exp( (V_m + 95.2 mV) / 11.0 mV ) + 99.0 * exp( (V_m + 39.7 mV) / (-10.9 mV) ) ) ) + 4.19 ) * ms / q10_kv22_scale
+        Act_k22' = ( k22_inf - Act_k22 ) / tau_k22
+
+        inline h22_inf real = 1.0 / ( 1.0 + exp( (V_m - V_half_in_k22) / k_in_k22 ) )
+        inline tau_h22 ms   = tau_h22_base / q10_kv22_scale
+        Inact_h22' = ( h22_inf - Inact_h22 ) / tau_h22
+
+        V_m' = ( ( I_Na + I_LT + I_Kv3_1 + I_Kv3_3 + I_Kv2_2 + I_L ) + I_e + I_stim + I_syn_exc - I_syn_inh ) / C_m
+        refr_t' = -1e3 * ms/s
+
+    parameters:
+        V_m_init mV = -64.0 mV
+        C_m pF = 10.0 pF
+
+        # Temperatura
+        T_celsius real   = 22.0
+        T_ref real       = 22.0
+        T_ref_kv22 real  = 25.0      # Johnston et al., 2008: voltage-clamp Kv2.2 registrato a 25-27 C
+        Q10 real         = 2.8
+        Q10_kv3 real     = 4.8       # Ranjan et al., 2019 (Fig. 7B: Kv3.1 Q10_35C ~ 4-5)
+
+        # Conduttanze massime (invariate rispetto a v3)
+        g_Na nS    = 550.0 nS
+        g_LT nS    = 28.0 nS
+        g_Kv3_1 nS = 75.0 nS
+        g_Kv3_3 nS = 75.0 nS
+        g_Kv2_2 nS = 15.0 nS
+        g_L nS     = 4.0 nS
+
+        # Potenziali di inversione (invariati)
+        E_Na mV = 50.0 mV
+        E_K mV  = -80.0 mV
+        E_L mV  = -63.0 mV
+
+        # Sodio: m (invariato)
+        k_alpha_m 1/ms   = 76.4 /ms
+        eta_alpha_m 1/mV = 0.037 /mV
+        k_beta_m 1/ms    = 6.93 /ms
+        eta_beta_m 1/mV  = -0.043 /mV
+
+        # Sodio: h (invariato)
+        k_alpha_h 1/ms   = 0.00013 /ms
+        eta_alpha_h 1/mV = -0.1216 /mV
+        k_beta_h 1/ms    = 1.999 /ms
+        eta_beta_h 1/mV  = 0.0384 /mV
+
+        # Potassio LT: l (invariato)
+        k_alpha_l 1/ms   = 1.2 /ms
+        eta_alpha_l 1/mV = 0.03512 /mV
+        k_beta_l 1/ms    = 0.2248 /ms
+        eta_beta_l 1/mV  = -0.0319 /mV
+
+        # Potassio LT: r (invariato)
+        r_min real       = 0.45
+        k_alpha_r 1/ms   = 1.459e-6 /ms
+        eta_alpha_r 1/mV = -0.1488 /mV
+        k_beta_r 1/ms    = 1.482e-3 /ms
+        eta_beta_r 1/mV  = 0.005 /mV
+
+        # Kv3.1 / Kv3.3: n e p (invariati)
+        V_shift_kv3 mV   = 0.0 mV
+        k_alpha_n 1/ms   = 0.2719 /ms
+        eta_alpha_n 1/mV = 0.065 /mV
+        k_beta_n 1/ms    = 0.1974 /ms
+        eta_beta_n 1/mV  = 0.0 /mV
+
+        k_alpha_p 1/ms   = 0.00713 /ms
+        eta_alpha_p 1/mV = -0.1942 /mV
+        k_beta_p 1/ms    = 0.0935 /ms
+        eta_beta_p 1/mV  = 0.0058 /mV
+
+        # Kv2.2: parametri sperimentali da Johnston et al. (2008)
+        V_half_ac_k22 mV = -9.2 mV
+        k_ac_k22 mV      = 9.0 mV
+        V_half_in_k22 mV = -35.9 mV
+        k_in_k22 mV      = 10.8 mV
+        tau_h22_base ms  = 900.0 ms
+
+        refr_T ms = 0.8 ms
+        tau_syn_exc ms = 0.2 ms
+        tau_syn_inh ms = 2.0 ms
+        I_e pA = 0.0 pA
+
+    internals:
+        alpha_m_init 1/ms   = k_alpha_m * exp( eta_alpha_m * V_m_init )
+        beta_m_init  1/ms   = k_beta_m  * exp( eta_beta_m  * V_m_init )
+        alpha_h_init 1/ms   = k_alpha_h * exp( eta_alpha_h * V_m_init )
+        beta_h_init  1/ms   = k_beta_h  * exp( eta_beta_h  * V_m_init )
+        alpha_l_init 1/ms   = k_alpha_l * exp( eta_alpha_l * V_m_init )
+        beta_l_init  1/ms   = k_beta_l  * exp( eta_beta_l  * V_m_init )
+        alpha_r_init 1/ms   = k_alpha_r * exp( eta_alpha_r * V_m_init )
+        beta_r_init  1/ms   = k_beta_r  * exp( eta_beta_r  * V_m_init )
+        alpha_n_init 1/ms   = k_alpha_n * exp( eta_alpha_n * (V_m_init - V_shift_kv3) )
+        beta_n_init  1/ms   = k_beta_n  * exp( eta_beta_n  * (V_m_init - V_shift_kv3) )
+        alpha_p_init 1/ms   = k_alpha_p * exp( eta_alpha_p * (V_m_init - V_shift_kv3) )
+        beta_p_init  1/ms   = k_beta_p  * exp( eta_beta_p  * (V_m_init - V_shift_kv3) )
+
+    input:
+        exc_spikes <- excitatory spike
+        inh_spikes <- inhibitory spike
+        I_stim pA <- continuous
+
+    output:
+        spike
+
+    update:
+        V_m_old = V_m
+        if refr_t > 0 ms:
+            integrate_odes(V_m, Inact_h, Act_m, Act_n31, Inact_p31, Act_n33, Inact_p33, Act_l, Inact_r, Act_k22, Inact_h22, refr_t)
+        else:
+            integrate_odes(V_m, Inact_h, Act_m, Act_n31, Inact_p31, Act_n33, Inact_p33, Act_l, Inact_r, Act_k22, Inact_h22)
+
+    onCondition(refr_t <= 0 ms and V_m > 0 mV and V_m_old > V_m):
+        refr_t = refr_T
+        emit_spike()
